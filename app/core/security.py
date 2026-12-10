@@ -39,7 +39,6 @@ ROLE_PERMISSIONS = {
 ADMIN_USERNAME = "无问"
 ADMIN_PASSWORD = "Kiko123!@#"
 ADMIN_SESSION_COOKIE = "kiko_admin_session"
-ADMIN_SESSION_MAX_AGE = 8 * 60 * 60
 
 
 def identity_response(identity: AdminIdentity) -> dict:
@@ -76,7 +75,7 @@ def authenticate_admin(
         if expires_at <= now:
             sessions.pop(token, None)
     token = secrets.token_urlsafe(32)
-    sessions[token] = now + ADMIN_SESSION_MAX_AGE
+    sessions[token] = now + settings.admin_session_max_age_seconds
     return (
         AdminIdentity(
             user_id=ADMIN_USERNAME,

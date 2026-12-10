@@ -153,3 +153,34 @@ class ReleaseRelation(Base):
             "relation_revision_id",
         ),
     )
+
+
+class ReleaseQuestion(Base):
+    __tablename__ = "release_question"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    release_id: Mapped[int] = mapped_column(
+        ForeignKey("release_version.id"), nullable=False
+    )
+    question_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    revision_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    __table_args__ = (
+        UniqueConstraint("release_id", "question_id"),
+        Index("ix_release_question_revision", "question_id", "revision_id"),
+    )
+
+
+class ReleaseQuestionKnowledge(Base):
+    __tablename__ = "release_question_knowledge"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    release_id: Mapped[int] = mapped_column(
+        ForeignKey("release_version.id"), nullable=False
+    )
+    question_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    knowledge_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    canonical_id: Mapped[str] = mapped_column(String(8), nullable=False)
+    __table_args__ = (
+        UniqueConstraint("release_id", "question_id", "knowledge_id"),
+        Index("ix_release_question_knowledge", "release_id", "knowledge_id"),
+    )

@@ -7,7 +7,6 @@ from app.core.db import get_db
 from app.core.response import success
 from app.core.security import (
     ADMIN_SESSION_COOKIE,
-    ADMIN_SESSION_MAX_AGE,
     AdminIdentity,
     admin_identity,
     authenticate_admin,
@@ -88,7 +87,7 @@ def login(payload: AdminLoginRequest, request: Request, response: Response):
     response.set_cookie(
         ADMIN_SESSION_COOKIE,
         token,
-        max_age=ADMIN_SESSION_MAX_AGE,
+        max_age=request.app.state.settings.admin_session_max_age_seconds,
         httponly=True,
         samesite="lax",
         secure=request.app.state.settings.environment != "development",

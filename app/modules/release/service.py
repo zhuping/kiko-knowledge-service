@@ -17,12 +17,17 @@ from app.models import (
     KnowledgeObject,
     KnowledgeRelation,
     KnowledgeRevision,
+    QuestionKnowledge,
+    QuestionObject,
+    QuestionRevision,
     RelationRevision,
     ReleaseBatch,
     ReleaseCatalogNode,
     ReleaseCurrent,
     ReleaseKnowledge,
     ReleaseMapping,
+    ReleaseQuestion,
+    ReleaseQuestionKnowledge,
     ReleaseRelation,
     ReleaseVersion,
     TextbookEdition,
@@ -73,6 +78,13 @@ def _relation_revision(
     revision = session.get(RelationRevision, relation.latest_revision_id)
     if revision is None:
         raise BusinessError("VALIDATION_FAILED", "关系缺少有效当前修订", 422)
+    return revision
+
+
+def _question_revision(session: Session, question: QuestionObject) -> QuestionRevision:
+    revision = session.get(QuestionRevision, question.latest_revision_id)
+    if revision is None:
+        raise BusinessError("VALIDATION_FAILED", "题目缺少有效当前修订", 422)
     return revision
 
 
@@ -164,12 +176,54 @@ def _candidate(session: Session, kb_id: int):
             )
         ):
             relations.append(revision)
-    return kb, nodes, mappings, knowledge, relations
+    questions = []
+    question_mappings = []
+    if knowledge_ids:
+        question_knowledge_rows = list(session.scalars(select(QuestionKnowledge)))
+        knowledge_by_question: dict[int, set[int]] = {}
+        for row in question_knowledge_rows:
+            knowledge_by_question.setdefault(row.question_id, set()).add(
+                row.knowledge_id
+            )
+        question_ids = {
+            question_id
+            for question_id, ids in knowledge_by_question.items()
+            if ids <= knowledge_ids
+        }
+        questions = (
+            list(
+                session.scalars(
+                    select(QuestionObject)
+                    .where(QuestionObject.id.in_(question_ids))
+                    .order_by(QuestionObject.id)
+                )
+            )
+            if question_ids
+            else []
+        )
+        for question in questions:
+            _question_revision(session, question)
+        question_mappings = (
+            list(
+                session.scalars(
+                    select(QuestionKnowledge)
+                    .where(
+                        QuestionKnowledge.question_id.in_(question_ids),
+                    )
+                    .order_by(QuestionKnowledge.question_id, QuestionKnowledge.id)
+                )
+            )
+            if question_ids
+            else []
+        )
+    return kb, nodes, mappings, knowledge, relations, questions, question_mappings
 
 
 def validate_knowledge_base(session: Session, kb_id: int) -> list[dict[str, Any]]:
     try:
-        kb, _nodes, mappings, _knowledge, relations = _candidate(session, kb_id)
+        kb, _nodes, mappings, _knowledge, relations, _questions, _question_mappings = (
+            _candidate(session, kb_id)
+        )
     except BusinessError as exc:
         details = exc.details
         return details if isinstance(details, list) else [{"reason": exc.message}]
@@ -193,7 +247,14 @@ def _next_version(session: Session, kb_id: int) -> int:
 
 
 def _copy_snapshots(
-    session: Session, release: ReleaseVersion, nodes, mappings, knowledge, relations
+    session: Session,
+    release: ReleaseVersion,
+    nodes,
+    mappings,
+    knowledge,
+    relations,
+    questions,
+    question_mappings,
 ):
     for node in nodes:
         session.add(
@@ -245,6 +306,26 @@ def _copy_snapshots(
                     note=revision.note,
                 )
             )
+    for question in questions:
+        session.add(
+            ReleaseQuestion(
+                release_id=release.id,
+                question_id=question.id,
+                revision_id=_question_revision(session, question).id,
+            )
+        )
+    by_id = {row.id: row for row in knowledge}
+    for mapping in question_mappings:
+        knowledge = session.get(KnowledgeObject, mapping.knowledge_id)
+        if knowledge:
+            session.add(
+                ReleaseQuestionKnowledge(
+                    release_id=release.id,
+                    question_id=mapping.question_id,
+                    knowledge_id=mapping.knowledge_id,
+                    canonical_id=knowledge.canonical_id,
+                )
+            )
 
 
 def release_response(release: ReleaseVersion) -> dict[str, Any]:
@@ -267,7 +348,9 @@ def publish_knowledge_base(
     errors = validate_knowledge_base(session, kb_id)
     if errors:
         raise BusinessError("VALIDATION_FAILED", "发布校验未通过", 422, errors)
-    kb, nodes, mappings, knowledge, relations = _candidate(session, kb_id)
+    kb, nodes, mappings, knowledge, relations, questions, question_mappings = (
+        _candidate(session, kb_id)
+    )
     edition = session.get(TextbookEdition, kb.textbook_edition_id)
     if edition is None:
         raise BusinessError("VALIDATION_FAILED", "知识库缺少有效教材版本", 422)
@@ -311,7 +394,16 @@ def publish_knowledge_base(
     )
     session.add(release)
     session.flush()
-    _copy_snapshots(session, release, nodes, mappings, knowledge, relations)
+    _copy_snapshots(
+        session,
+        release,
+        nodes,
+        mappings,
+        knowledge,
+        relations,
+        questions,
+        question_mappings,
+    )
     release.content_hash = _hash(
         {
             "metadata": [
@@ -344,6 +436,13 @@ def publish_knowledge_base(
             ),
             "relations": sorted(
                 (row.relation_id, row.content_hash) for row in relations
+            ),
+            "questions": sorted(
+                (row.id, _question_revision(session, row).content_hash)
+                for row in questions
+            ),
+            "questionMappings": sorted(
+                (row.question_id, row.knowledge_id) for row in question_mappings
             ),
         }
     )
@@ -465,6 +564,29 @@ def _copy_release_rows(
                 from_canonical_id=row.from_canonical_id,
                 to_canonical_id=row.to_canonical_id,
                 note=row.note,
+            )
+        )
+    for row in session.scalars(
+        select(ReleaseQuestion).where(ReleaseQuestion.release_id == source.id)
+    ):
+        session.add(
+            ReleaseQuestion(
+                release_id=target.id,
+                question_id=row.question_id,
+                revision_id=row.revision_id,
+            )
+        )
+    for row in session.scalars(
+        select(ReleaseQuestionKnowledge).where(
+            ReleaseQuestionKnowledge.release_id == source.id
+        )
+    ):
+        session.add(
+            ReleaseQuestionKnowledge(
+                release_id=target.id,
+                question_id=row.question_id,
+                knowledge_id=row.knowledge_id,
+                canonical_id=row.canonical_id,
             )
         )
 

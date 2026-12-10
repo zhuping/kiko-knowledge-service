@@ -8,9 +8,12 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     KnowledgeRevision,
+    QuestionRevision,
     ReleaseCatalogNode,
     ReleaseKnowledge,
     ReleaseMapping,
+    ReleaseQuestion,
+    ReleaseQuestionKnowledge,
     ReleaseRelation,
     ReleaseVersion,
 )
@@ -106,6 +109,39 @@ def release_document(session: Session, release: ReleaseVersion) -> dict:
             )
         )
     ]
+    question_rows = list(
+        session.scalars(
+            select(ReleaseQuestion)
+            .where(ReleaseQuestion.release_id == release.id)
+            .order_by(ReleaseQuestion.id)
+        )
+    )
+    question_knowledge: dict[int, list[str]] = defaultdict(list)
+    for row in session.scalars(
+        select(ReleaseQuestionKnowledge)
+        .where(ReleaseQuestionKnowledge.release_id == release.id)
+        .order_by(ReleaseQuestionKnowledge.id)
+    ):
+        question_knowledge[row.question_id].append(row.canonical_id)
+    questions = []
+    for row in question_rows:
+        revision = session.get(QuestionRevision, row.revision_id)
+        if revision:
+            questions.append(
+                {
+                    "questionId": str(row.question_id),
+                    "questionText": revision.question_text,
+                    "questionType": revision.question_type,
+                    "gradeTermCode": revision.grade_term,
+                    "difficulty": revision.difficulty,
+                    "options": revision.options or [],
+                    "answer": revision.answer,
+                    "analysis": revision.analysis,
+                    "knowledgeCanonicalIds": question_knowledge.get(
+                        row.question_id, []
+                    ),
+                }
+            )
     return {
         "knowledgeBaseId": str(release.knowledge_base_id),
         "knowledgeBaseName": release.knowledge_base_name,
@@ -119,6 +155,7 @@ def release_document(session: Session, release: ReleaseVersion) -> dict:
             session, release.id, release.textbook_edition_name
         ),
         "knowledge": knowledge,
+        "questions": questions,
         "mappings": mappings,
         "relations": relations,
     }
@@ -151,7 +188,13 @@ def release_diff(session: Session, kb_id: int, version_label: str) -> dict:
             .order_by(ReleaseVersion.version_no.desc())
         )
 
-    empty = {"catalog": [], "knowledge": [], "mappings": [], "relations": []}
+    empty = {
+        "catalog": [],
+        "knowledge": [],
+        "questions": [],
+        "mappings": [],
+        "relations": [],
+    }
     before = release_document(session, base) if base else empty
     after = release_document(session, target)
     sections = {
@@ -164,6 +207,11 @@ def release_diff(session: Session, kb_id: int, version_label: str) -> dict:
             before["knowledge"],
             after["knowledge"],
             lambda item: item["canonicalId"],
+        ),
+        "questions": (
+            before["questions"],
+            after["questions"],
+            lambda item: item["questionId"],
         ),
         "mappings": (
             before["mappings"],

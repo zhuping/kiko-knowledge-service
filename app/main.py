@@ -10,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.api.admin import router as admin_router
 from app.api.admin_jobs import router as admin_jobs_router
+from app.api.admin_questions import router as admin_questions_router
 from app.api.admin_release import router as admin_release_router
 from app.api.open import router as open_router
 from app.core.config import Settings
@@ -82,6 +83,7 @@ def create_app(database_url: str | None = None, create_schema: bool = False) -> 
         return {"status": "ready"}
 
     app.include_router(admin_router)
+    app.include_router(admin_questions_router)
     app.include_router(admin_jobs_router)
     app.include_router(admin_release_router)
     app.include_router(open_router)

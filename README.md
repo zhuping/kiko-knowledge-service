@@ -1,6 +1,6 @@
 # kiko-knowledge-service
 
-知识体系平台 V1 后端：通用知识对象、教材映射、不可变发布快照和供 `kiko-backend` 使用的 HMAC 开放只读接口。正式快照冻结教材元数据、目录内知识点顺序、多目录映射、跨知识库关系和内容哈希。
+知识体系平台 V1 后端：通用知识对象、教材映射、题库、不可变发布快照和供 `kiko-backend` 使用的 HMAC 开放只读接口。正式快照冻结教材元数据、目录内知识点顺序、多目录映射、跨知识库关系和内容哈希。
 
 ## 本地启动
 
@@ -23,6 +23,15 @@ make dev
 本地快速冒烟可以使用默认 SQLite，但不能代替 MySQL 事务和锁验收。
 `make dev` 启动 FastAPI，默认监听 `0.0.0.0:8001`，Swagger UI 地址为
 `http://127.0.0.1:8001/docs`。
+知识后台管理员登录会话默认有效 7 天，可通过
+`KIKO_KNOWLEDGE_ADMIN_SESSION_MAX_AGE_SECONDS` 覆盖，修改后需重启服务。
+
+题目录入页的 OCR 预览由本服务直接调用百度 PaddleOCR 托管 API。配置
+`KIKO_KNOWLEDGE_PADDLEOCR_ACCESS_TOKEN` 后重启服务即可；旧配置名
+`KIKO_PADDLEOCR_ACCESS_TOKEN` 仍兼容读取。
+OCR 无法按题目切分时，录入页可使用 DeepSeek 辅助拆题；配置
+`KIKO_KNOWLEDGE_CLASSIFIER_BASE_URL`、`KIKO_KNOWLEDGE_CLASSIFIER_API_KEY` 和
+`KIKO_KNOWLEDGE_CLASSIFIER_MODEL` 后即可使用。
 
 ## APP 客户端凭证
 
@@ -44,4 +53,4 @@ make test
 
 API 文档：启动后访问 `/docs`；健康检查为 `/healthz` 和 `/readyz`。
 
-正式接口契约详见 [`docs/backend/02-知识体系平台接口契约文档.md`](docs/backend/02-知识体系平台接口契约文档.md)。执行 `make db-init` 会升级到 `0009_app_release_contract`，为已有映射回填稳定顺序并冻结历史发布元数据。
+正式接口契约详见 [`docs/backend/02-知识体系平台接口契约文档.md`](docs/backend/02-知识体系平台接口契约文档.md)。本仓库未上线，旧本地数据库不做自动转换；需要验证当前 schema 时请使用空数据库执行 `make db-init`。

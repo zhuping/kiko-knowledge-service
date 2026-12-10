@@ -16,9 +16,13 @@ from app.models import (
     KnowledgeBaseMapping,
     KnowledgeObject,
     KnowledgeRelation,
+    QuestionKnowledge,
+    QuestionObject,
     RelationRevision,
     ReleaseKnowledge,
     ReleaseMapping,
+    ReleaseQuestion,
+    ReleaseQuestionKnowledge,
     ReleaseRelation,
     ReleaseVersion,
     TextbookEdition,
@@ -205,7 +209,50 @@ def _has_pending_content(session: Session, kb: KnowledgeBase) -> bool:
             ).where(ReleaseRelation.release_id == kb.current_release_id)
         ).all()
     )
-    return current_relations != formal_relations
+    if current_relations != formal_relations:
+        return True
+
+    question_rows = list(session.scalars(select(QuestionKnowledge)))
+    knowledge_by_question: dict[int, set[int]] = {}
+    for row in question_rows:
+        knowledge_by_question.setdefault(row.question_id, set()).add(row.knowledge_id)
+    question_ids = {
+        question_id
+        for question_id, ids in knowledge_by_question.items()
+        if ids <= knowledge_ids
+    }
+    current_questions = set(
+        session.execute(
+            select(
+                QuestionKnowledge.question_id,
+                QuestionObject.latest_revision_id,
+                QuestionKnowledge.knowledge_id,
+            )
+            .join(QuestionObject, QuestionObject.id == QuestionKnowledge.question_id)
+            .where(QuestionKnowledge.question_id.in_(question_ids))
+        ).all()
+        if question_ids
+        else set()
+    )
+    formal_questions = set(
+        session.execute(
+            select(
+                ReleaseQuestion.question_id,
+                ReleaseQuestion.revision_id,
+                ReleaseQuestionKnowledge.knowledge_id,
+            )
+            .join(
+                ReleaseQuestionKnowledge,
+                (ReleaseQuestionKnowledge.release_id == ReleaseQuestion.release_id)
+                & (ReleaseQuestionKnowledge.question_id == ReleaseQuestion.question_id),
+            )
+            .where(
+                ReleaseQuestion.release_id == kb.current_release_id,
+                ReleaseQuestionKnowledge.knowledge_id.in_(knowledge_ids),
+            )
+        ).all()
+    )
+    return current_questions != formal_questions
 
 
 def _latest_change_time(session: Session, kb: KnowledgeBase):
@@ -246,6 +293,13 @@ def _latest_change_time(session: Session, kb: KnowledgeBase):
     )
     if relation_updated_at and relation_updated_at > latest:
         latest = relation_updated_at
+    question_updated_at = session.scalar(
+        select(func.max(QuestionObject.updated_at))
+        .join(QuestionKnowledge, QuestionKnowledge.question_id == QuestionObject.id)
+        .where(QuestionKnowledge.knowledge_id.in_(knowledge_ids))
+    )
+    if question_updated_at and question_updated_at > latest:
+        latest = question_updated_at
     return latest
 
 
@@ -267,6 +321,18 @@ def _kb_response(session: Session, kb: KnowledgeBase) -> dict[str, Any]:
         )
         or 0
     )
+    question_count = (
+        session.scalar(
+            select(func.count(func.distinct(QuestionKnowledge.question_id))).where(
+                QuestionKnowledge.knowledge_id.in_(
+                    select(KnowledgeBaseMapping.knowledge_id).where(
+                        KnowledgeBaseMapping.knowledge_base_id == kb.id
+                    )
+                )
+            )
+        )
+        or 0
+    )
     release = (
         session.get(ReleaseVersion, kb.current_release_id)
         if kb.current_release_id
@@ -285,6 +351,7 @@ def _kb_response(session: Session, kb: KnowledgeBase) -> dict[str, Any]:
         "currentReleaseVersion": release.version_label if release else None,
         "recentPublishedAt": utc_isoformat(release.published_at) if release else None,
         "knowledgeCount": mapping_count,
+        "questionCount": question_count,
         "updatedAt": utc_isoformat(_latest_change_time(session, kb)),
         "rowVersion": kb.row_version,
     }

@@ -94,3 +94,19 @@ def open_relations(
         request.state.request_id,
         version,
     )
+
+
+@router.get("/knowledge-bases/{kb_id}/questions")
+def open_questions(
+    kb_id: int,
+    request: Request,
+    release_version: str | None = Query(None, alias="releaseVersion"),
+    db: Session = Depends(get_db),
+    _client=Depends(verify_open_request),
+):
+    data, version = _content(db, kb_id, release_version)
+    return success(
+        {"list": data["questions"]},
+        request.state.request_id,
+        version,
+    )

@@ -10,12 +10,21 @@ from app.models.catalog import (
     TextbookEdition,
 )
 from app.models.operations import ApiClient, ApiNonce, ApiRateBucket, AuditLog, Job
+from app.models.question import (
+    QuestionKnowledge,
+    QuestionObject,
+    QuestionRecognitionDraft,
+    QuestionRevision,
+    QuestionSourceImage,
+)
 from app.models.release import (
     ReleaseBatch,
     ReleaseCatalogNode,
     ReleaseCurrent,
     ReleaseKnowledge,
     ReleaseMapping,
+    ReleaseQuestion,
+    ReleaseQuestionKnowledge,
     ReleaseRelation,
     ReleaseVersion,
 )
@@ -40,6 +49,13 @@ __all__ = [
     "ReleaseKnowledge",
     "ReleaseMapping",
     "ReleaseRelation",
+    "ReleaseQuestion",
+    "ReleaseQuestionKnowledge",
+    "QuestionKnowledge",
+    "QuestionObject",
+    "QuestionRecognitionDraft",
+    "QuestionRevision",
+    "QuestionSourceImage",
     "ReleaseVersion",
     "TextbookEdition",
 ]
