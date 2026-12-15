@@ -10,7 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    # ponytail: 0001 uses current metadata for bootstrap; skip duplicate DDL on fresh databases.
+    # ponytail: 0001 bootstraps this table; skip duplicate DDL on fresh databases.
     if "question_object" in sa.inspect(op.get_bind()).get_table_names():
         return
     op.create_table(

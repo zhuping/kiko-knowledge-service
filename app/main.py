@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from threading import Lock
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
@@ -31,11 +32,11 @@ def create_app(database_url: str | None = None, create_schema: bool = False) -> 
     app = FastAPI(title="Kiko Knowledge Service", version="1.0.0")
     app.state.settings = settings
     app.state.engine = engine
-    # ponytail: process-local sessions; use a shared store for multiple workers
-    app.state.admin_sessions = {}
     app.state.session_factory = sessionmaker(
         bind=engine, autoflush=False, expire_on_commit=False
     )
+    app.state.admin_login_failures = {}
+    app.state.admin_login_failure_lock = Lock()
     if create_schema:
         with app.state.session_factory() as session:
             seed_textbook_editions(session)
@@ -60,10 +61,18 @@ def create_app(database_url: str | None = None, create_schema: bool = False) -> 
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, exc: RequestValidationError):
+        errors = []
+        for error in exc.errors():
+            normalized = dict(error)
+            if normalized.get("ctx"):
+                normalized["ctx"] = {
+                    key: str(value) for key, value in normalized["ctx"].items()
+                }
+            errors.append(normalized)
         return JSONResponse(
             status_code=400,
             content=failure(
-                "PARAM_INVALID", "请求参数无效", request.state.request_id, exc.errors()
+                "PARAM_INVALID", "请求参数无效", request.state.request_id, errors
             ),
         )
 

@@ -289,6 +289,17 @@ def get_relation(session: Session, relation_id: int) -> KnowledgeRelation:
     return relation
 
 
+def _get_relation_for_update(session: Session, relation_id: int) -> KnowledgeRelation:
+    relation = session.scalar(
+        select(KnowledgeRelation)
+        .where(KnowledgeRelation.id == relation_id)
+        .with_for_update()
+    )
+    if relation is None:
+        raise BusinessError("NOT_FOUND", "知识关联不存在", 404)
+    return relation
+
+
 def patch_relation(
     session: Session,
     relation_id: int,
@@ -296,7 +307,7 @@ def patch_relation(
     actor: str,
     request_id: str,
 ) -> dict[str, Any]:
-    relation = get_relation(session, relation_id)
+    relation = _get_relation_for_update(session, relation_id)
     if relation.row_version != data.row_version:
         raise BusinessError("CONFLICT", "关系已被其他管理员修改，请刷新后重试", 409)
     current = _revision(session, relation)
@@ -362,7 +373,7 @@ def patch_relation(
 def delete_relation(
     session: Session, relation_id: int, row_version: int, actor: str, request_id: str
 ) -> None:
-    relation = get_relation(session, relation_id)
+    relation = _get_relation_for_update(session, relation_id)
     if relation.row_version != row_version:
         raise BusinessError("CONFLICT", "关系已被其他管理员修改，请刷新后重试", 409)
     if session.scalar(
@@ -398,7 +409,7 @@ def delete_relation(
 def revert_relation(
     session: Session, relation_id: int, actor: str, request_id: str
 ) -> dict[str, Any]:
-    relation = get_relation(session, relation_id)
+    relation = _get_relation_for_update(session, relation_id)
     current = _revision(session, relation)
     formal = session.scalar(
         select(RelationRevision)

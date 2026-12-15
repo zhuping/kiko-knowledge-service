@@ -137,6 +137,20 @@ def release_document(session: Session, release: ReleaseVersion) -> dict:
                     "options": revision.options or [],
                     "answer": revision.answer,
                     "analysis": revision.analysis,
+                    "primaryKnowledgeId": (
+                        session.scalar(
+                            select(ReleaseQuestionKnowledge.canonical_id).where(
+                                ReleaseQuestionKnowledge.release_id == release.id,
+                                ReleaseQuestionKnowledge.question_id == row.question_id,
+                                ReleaseQuestionKnowledge.role == "primary",
+                            )
+                        )
+                    ),
+                    "mappingSource": getattr(revision, "mapping_source", "manual"),
+                    "verificationStatus": getattr(
+                        revision, "verification_status", "unverified"
+                    ),
+                    "verificationNote": getattr(revision, "verification_note", None),
                     "knowledgeCanonicalIds": question_knowledge.get(
                         row.question_id, []
                     ),

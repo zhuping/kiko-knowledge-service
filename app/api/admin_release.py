@@ -13,6 +13,7 @@ from app.modules.release.service import (
     list_releases,
     offline_knowledge_base,
     publish_knowledge_base,
+    quality_warnings,
     release_response,
     rollback_knowledge_base,
     validate_knowledge_base,
@@ -38,7 +39,11 @@ def validate_publish(
     _identity: AdminIdentity = Depends(admin_identity),
 ):
     errors = validate_knowledge_base(db, kb_id)
-    return success({"passed": not errors, "errors": errors}, _request_id(request))
+    warnings = quality_warnings(db, kb_id)
+    return success(
+        {"passed": not errors, "errors": errors, "warnings": warnings},
+        _request_id(request),
+    )
 
 
 @router.post("/knowledge-bases/{kb_id}/publish")

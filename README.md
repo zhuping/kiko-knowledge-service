@@ -1,6 +1,6 @@
 # kiko-knowledge-service
 
-知识体系平台 V1 后端：通用知识对象、教材映射、题库、不可变发布快照和供 `kiko-backend` 使用的 HMAC 开放只读接口。正式快照冻结教材元数据、目录内知识点顺序、多目录映射、跨知识库关系和内容哈希。
+知识体系平台 MVP 后端：通用知识对象、教材映射、知识点驱动题库、题目质量状态、不可变发布快照和供 `kiko-backend` 使用的 HMAC 开放只读接口。正式快照冻结教材元数据、目录内知识点顺序、多目录映射、跨知识库关系、题目主知识点和内容哈希。
 
 ## 本地启动
 
@@ -25,8 +25,11 @@ make dev
 `http://127.0.0.1:8001/docs`。
 知识后台管理员登录会话默认有效 7 天，可通过
 `KIKO_KNOWLEDGE_ADMIN_SESSION_MAX_AGE_SECONDS` 覆盖，修改后需重启服务。
+登录失败默认 5 次/5 分钟限流，可通过
+`KIKO_KNOWLEDGE_ADMIN_LOGIN_ATTEMPT_LIMIT` 和
+`KIKO_KNOWLEDGE_ADMIN_LOGIN_WINDOW_SECONDS` 覆盖。
 
-题目录入页的 OCR 预览由本服务直接调用百度 PaddleOCR 托管 API。配置
+题目录入页以知识点上下文创建题目，系统自动建立主知识点关联。OCR 预览为辅助入口，由本服务直接调用百度 PaddleOCR 托管 API。配置
 `KIKO_KNOWLEDGE_PADDLEOCR_ACCESS_TOKEN` 后重启服务即可；旧配置名
 `KIKO_PADDLEOCR_ACCESS_TOKEN` 仍兼容读取。
 OCR 无法按题目切分时，录入页可使用 DeepSeek 辅助拆题；配置

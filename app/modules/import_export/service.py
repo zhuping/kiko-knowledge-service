@@ -216,6 +216,13 @@ def get_job(session: Session, job_id: int) -> Job:
     return job
 
 
+def _get_job_for_update(session: Session, job_id: int) -> Job:
+    job = session.scalar(select(Job).where(Job.id == job_id).with_for_update())
+    if job is None:
+        raise BusinessError("NOT_FOUND", "任务不存在", 404)
+    return job
+
+
 def list_job_errors(
     session: Session, job_id: int, page_num: int, page_size: int
 ) -> tuple[int, list[dict[str, Any]]]:
@@ -227,7 +234,7 @@ def list_job_errors(
 def commit_import_job(
     session: Session, job_id: int, actor: str, request_id: str
 ) -> Job:
-    job = get_job(session, job_id)
+    job = _get_job_for_update(session, job_id)
     payload = dict(job.payload_json or {})
     if payload.get("committed"):
         return job

@@ -9,12 +9,20 @@ from app.models.catalog import (
     RelationRevision,
     TextbookEdition,
 )
-from app.models.operations import ApiClient, ApiNonce, ApiRateBucket, AuditLog, Job
+from app.models.operations import (
+    AdminSession,
+    ApiClient,
+    ApiNonce,
+    ApiRateBucket,
+    AuditLog,
+    Job,
+)
 from app.models.question import (
     QuestionKnowledge,
     QuestionObject,
     QuestionRecognitionDraft,
     QuestionRevision,
+    QuestionSourceAsset,
     QuestionSourceImage,
 )
 from app.models.release import (
@@ -33,6 +41,7 @@ __all__ = [
     "ApiClient",
     "ApiNonce",
     "ApiRateBucket",
+    "AdminSession",
     "AuditLog",
     "Base",
     "CatalogNode",
@@ -55,6 +64,7 @@ __all__ = [
     "QuestionObject",
     "QuestionRecognitionDraft",
     "QuestionRevision",
+    "QuestionSourceAsset",
     "QuestionSourceImage",
     "ReleaseVersion",
     "TextbookEdition",

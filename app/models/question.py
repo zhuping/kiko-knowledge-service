@@ -39,6 +39,16 @@ class QuestionRevision(TimestampMixin, Base):
     question_type: Mapped[str] = mapped_column(String(32), nullable=False)
     grade_term: Mapped[str] = mapped_column(String(32), nullable=False)
     difficulty: Mapped[str] = mapped_column(String(20), nullable=False)
+    primary_knowledge_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("knowledge_object.id")
+    )
+    mapping_source: Mapped[str] = mapped_column(
+        String(24), default="knowledge_first", nullable=False
+    )
+    verification_status: Mapped[str] = mapped_column(
+        String(24), default="unverified", nullable=False
+    )
+    verification_note: Mapped[Optional[str]] = mapped_column(Text)
     options: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)
     answer: Mapped[str] = mapped_column(Text, nullable=False)
     analysis: Mapped[Optional[str]] = mapped_column(Text)
@@ -60,10 +70,26 @@ class QuestionKnowledge(TimestampMixin, Base):
     knowledge_id: Mapped[int] = mapped_column(
         ForeignKey("knowledge_object.id"), nullable=False
     )
+    role: Mapped[str] = mapped_column(String(20), default="primary", nullable=False)
     __table_args__ = (
         UniqueConstraint("question_id", "knowledge_id"),
         Index("ix_question_knowledge_knowledge", "knowledge_id"),
     )
+
+
+class QuestionSourceAsset(TimestampMixin, Base):
+    __tablename__ = "question_source_asset"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    image_bytes: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    ocr_raw_text: Mapped[str] = mapped_column(Text, nullable=False)
+    ocr_provider: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(128), nullable=False)
 
 
 class QuestionSourceImage(TimestampMixin, Base):
@@ -72,6 +98,9 @@ class QuestionSourceImage(TimestampMixin, Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     question_id: Mapped[int] = mapped_column(
         ForeignKey("question_object.id"), nullable=False
+    )
+    source_asset_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("question_source_asset.id")
     )
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     mime_type: Mapped[str] = mapped_column(String(64), nullable=False)

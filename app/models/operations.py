@@ -60,6 +60,16 @@ class ApiRateBucket(Base):
     __table_args__ = (UniqueConstraint("app_key", "bucket_minute"),)
 
 
+class AdminSession(Base):
+    __tablename__ = "admin_session"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(nullable=False)
+    created_at: Mapped[datetime] = mapped_column(nullable=False)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
 

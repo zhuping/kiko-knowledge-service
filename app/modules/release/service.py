@@ -63,6 +63,15 @@ def _kb(session: Session, kb_id: int) -> KnowledgeBase:
     return kb
 
 
+def _kb_for_update(session: Session, kb_id: int) -> KnowledgeBase:
+    kb = session.scalar(
+        select(KnowledgeBase).where(KnowledgeBase.id == kb_id).with_for_update()
+    )
+    if kb is None:
+        raise BusinessError("NOT_FOUND", "知识库不存在", 404)
+    return kb
+
+
 def _current_revision(
     session: Session, knowledge: KnowledgeObject
 ) -> KnowledgeRevision:
@@ -165,6 +174,7 @@ def _candidate(session: Session, kb_id: int):
         if revision.operation == "upsert" and (
             (
                 revision.relation_type == "prerequisite"
+                and revision.from_knowledge_id in knowledge_ids
                 and revision.to_knowledge_id in knowledge_ids
             )
             or (
@@ -180,15 +190,25 @@ def _candidate(session: Session, kb_id: int):
     question_mappings = []
     if knowledge_ids:
         question_knowledge_rows = list(session.scalars(select(QuestionKnowledge)))
-        knowledge_by_question: dict[int, set[int]] = {}
+        knowledge_by_question: dict[int, list[QuestionKnowledge]] = defaultdict(list)
         for row in question_knowledge_rows:
-            knowledge_by_question.setdefault(row.question_id, set()).add(
-                row.knowledge_id
+            knowledge_by_question[row.question_id].append(row)
+        primary_by_question: dict[int, int] = {}
+        for question_id, rows in knowledge_by_question.items():
+            revision_id = session.scalar(
+                select(QuestionObject.latest_revision_id).where(
+                    QuestionObject.id == question_id
+                )
             )
+            revision = session.get(QuestionRevision, revision_id)
+            primary_id = (
+                getattr(revision, "primary_knowledge_id", None) if revision else None
+            )
+            primary_by_question[question_id] = primary_id or rows[0].knowledge_id
         question_ids = {
             question_id
-            for question_id, ids in knowledge_by_question.items()
-            if ids <= knowledge_ids
+            for question_id, primary_id in primary_by_question.items()
+            if primary_id in knowledge_ids
         }
         questions = (
             list(
@@ -203,19 +223,13 @@ def _candidate(session: Session, kb_id: int):
         )
         for question in questions:
             _question_revision(session, question)
-        question_mappings = (
-            list(
-                session.scalars(
-                    select(QuestionKnowledge)
-                    .where(
-                        QuestionKnowledge.question_id.in_(question_ids),
-                    )
-                    .order_by(QuestionKnowledge.question_id, QuestionKnowledge.id)
-                )
-            )
-            if question_ids
-            else []
-        )
+        question_mappings = [
+            row
+            for row in question_knowledge_rows
+            if row.question_id in question_ids
+            and row.knowledge_id == primary_by_question[row.question_id]
+        ]
+        question_mappings.sort(key=lambda row: (row.question_id, row.id))
     return kb, nodes, mappings, knowledge, relations, questions, question_mappings
 
 
@@ -233,6 +247,39 @@ def validate_knowledge_base(session: Session, kb_id: int) -> list[dict[str, Any]
     if _cycle(relations):
         errors.append({"entity": "knowledge_relation", "reason": "前置关系存在循环"})
     return errors
+
+
+def quality_warnings(session: Session, kb_id: int) -> list[dict[str, Any]]:
+    try:
+        (
+            _kb,
+            _nodes,
+            _mappings,
+            _knowledge,
+            _relations,
+            questions,
+            _question_mappings,
+        ) = _candidate(session, kb_id)
+    except BusinessError:
+        return []
+    return [
+        {
+            "entity": str(question.id),
+            "reason": "题目尚未完成管理员自检",
+            "verificationStatus": getattr(
+                _question_revision(session, question),
+                "verification_status",
+                "unverified",
+            ),
+        }
+        for question in questions
+        if getattr(
+            _question_revision(session, question),
+            "verification_status",
+            "unverified",
+        )
+        == "unverified"
+    ]
 
 
 def _next_version(session: Session, kb_id: int) -> int:
@@ -324,11 +371,14 @@ def _copy_snapshots(
                     question_id=mapping.question_id,
                     knowledge_id=mapping.knowledge_id,
                     canonical_id=knowledge.canonical_id,
+                    role="primary",
                 )
             )
 
 
-def release_response(release: ReleaseVersion) -> dict[str, Any]:
+def release_response(
+    release: ReleaseVersion, quality_warnings: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
     return {
         "id": str(release.id),
         "knowledgeBaseId": str(release.knowledge_base_id),
@@ -339,18 +389,21 @@ def release_response(release: ReleaseVersion) -> dict[str, Any]:
         "publishedBy": release.published_by,
         "publishedAt": utc_isoformat(release.published_at),
         "reason": release.reason,
+        "qualityWarnings": quality_warnings or [],
     }
 
 
 def publish_knowledge_base(
     session: Session, kb_id: int, actor: str, request_id: str, reason: str | None = None
 ) -> dict[str, Any]:
+    _kb_for_update(session, kb_id)
     errors = validate_knowledge_base(session, kb_id)
     if errors:
         raise BusinessError("VALIDATION_FAILED", "发布校验未通过", 422, errors)
     kb, nodes, mappings, knowledge, relations, questions, question_mappings = (
         _candidate(session, kb_id)
     )
+    warnings = quality_warnings(session, kb_id)
     edition = session.get(TextbookEdition, kb.textbook_edition_id)
     if edition is None:
         raise BusinessError("VALIDATION_FAILED", "知识库缺少有效教材版本", 422)
@@ -442,7 +495,8 @@ def publish_knowledge_base(
                 for row in questions
             ),
             "questionMappings": sorted(
-                (row.question_id, row.knowledge_id) for row in question_mappings
+                (row.question_id, row.knowledge_id, row.role)
+                for row in question_mappings
             ),
         }
     )
@@ -462,7 +516,7 @@ def publish_knowledge_base(
     kb.updated_by = actor
     _audit(session, actor, "release.publish", label, request_id, kb_id)
     session.commit()
-    return release_response(release)
+    return release_response(release, warnings)
 
 
 def list_releases(session: Session, kb_id: int, page_num: int = 1, page_size: int = 10):
@@ -497,7 +551,7 @@ def get_release(
 
 
 def offline_knowledge_base(session: Session, kb_id: int, actor: str, request_id: str):
-    kb = _kb(session, kb_id)
+    kb = _kb_for_update(session, kb_id)
     if kb.status != "published":
         raise BusinessError("CONFLICT", "只有已发布知识库可以下线", 409)
     kb.status = "offline"
@@ -587,6 +641,7 @@ def _copy_release_rows(
                 question_id=row.question_id,
                 knowledge_id=row.knowledge_id,
                 canonical_id=row.canonical_id,
+                role=row.role,
             )
         )
 
@@ -599,7 +654,7 @@ def rollback_knowledge_base(
     request_id: str,
     reason: str,
 ):
-    kb = _kb(session, kb_id)
+    kb = _kb_for_update(session, kb_id)
     source = get_release(session, kb_id, source_version)
     version_no = _next_version(session, kb_id)
     label = f"kb_{kb_id}.v{version_no}"

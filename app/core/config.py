@@ -10,7 +10,11 @@ class Settings(BaseSettings):
     environment: str = "development"
     database_url: str = "sqlite:///./kiko_knowledge.db"
     local_admin_enabled: bool = True
+    admin_username: str = ""
+    admin_password: str = ""
     admin_session_max_age_seconds: int = 7 * 24 * 60 * 60
+    admin_login_attempt_limit: int = 5
+    admin_login_window_seconds: int = 300
     api_hmac_window_seconds: int = 300
     api_rate_limit_per_minute: int = 1000
     api_secret_key: str = ""

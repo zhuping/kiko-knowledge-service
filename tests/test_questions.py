@@ -68,7 +68,7 @@ def test_question_entry_keeps_ocr_layout_until_manual_confirmation(client, monke
             "gradeTermCode": "g1_t1",
             "difficulty": "easy",
             "answer": "7",
-            "knowledgeCanonicalIds": ["10000001"],
+            "primaryKnowledgeId": "10000001",
         },
     )
     assert question["sourceImage"]["ocrLayout"]["blocks"][1]["normalizedBbox"] == [
@@ -140,7 +140,7 @@ def test_question_entry_splits_numbered_ocr_and_saves_each_layout(client, monkey
                     "gradeTermCode": "g1_t1",
                     "difficulty": "easy",
                     "answer": "7",
-                    "knowledgeCanonicalIds": ["10000001"],
+                    "primaryKnowledgeId": "10000001",
                     "ocrLayout": preview["questions"][0]["ocrLayout"],
                 },
                 {
@@ -149,7 +149,7 @@ def test_question_entry_splits_numbered_ocr_and_saves_each_layout(client, monkey
                     "gradeTermCode": "g1_t1",
                     "difficulty": "easy",
                     "answer": "7",
-                    "knowledgeCanonicalIds": ["10000002"],
+                    "primaryKnowledgeId": "10000002",
                     "ocrLayout": preview["questions"][1]["ocrLayout"],
                 },
             ],
@@ -159,6 +159,80 @@ def test_question_entry_splits_numbered_ocr_and_saves_each_layout(client, monkey
     assert len(created) == 2
     assert created[0]["sourceImage"]["ocrLayout"]["blocks"][0]["id"] == "p1_b1"
     assert created[1]["sourceImage"]["ocrLayout"]["blocks"][0]["id"] == "p1_b2"
+    assert (
+        client.get(f"/api/v1/admin/questions/{created[0]['questionId']}/image").content
+        == b"image"
+    )
+    assert (
+        client.get(f"/api/v1/admin/questions/{created[1]['questionId']}/image").content
+        == b"image"
+    )
+
+    duplicate = client.post(
+        "/api/v1/admin/questions/from-ocr/batch",
+        json={
+            "ocrDraftId": preview["draftId"],
+            "questions": [
+                {
+                    "questionText": "1. 12 - 5 = ?",
+                    "questionType": "fill_blank",
+                    "gradeTermCode": "g1_t1",
+                    "difficulty": "easy",
+                    "answer": "7",
+                    "primaryKnowledgeId": "10000001",
+                }
+            ],
+        },
+    )
+    assert duplicate.status_code == 409
+
+
+def test_question_entry_uses_text_ranges_when_llm_does_not_return_block_ids(
+    client, monkeypatch
+):
+    seed_catalog(client)
+    create_point(client, "10000001", "减法")
+
+    def fake_ocr(_settings, _filename, _mime_type, _content):
+        text = "1. 12 - 5 = ?\n2. 3 + 4 = ?"
+        return {
+            "rawText": text,
+            "questionText": text,
+            "structuredJson": {
+                "page": {"width": 200, "height": 100},
+                "blocks": [
+                    {"id": "p1_b1", "type": "text", "content": "1. 12 - 5 = ?"},
+                    {"id": "p1_b2", "type": "text", "content": "2. 3 + 4 = ?"},
+                ],
+            },
+            "width": 200,
+            "height": 100,
+            "ocrProvider": "paddleocr-official-api",
+        }
+
+    monkeypatch.setattr("app.modules.question.entry.recognize_question_image", fake_ocr)
+    monkeypatch.setattr(
+        "app.modules.question.entry.split_with_llm",
+        lambda *_args: [
+            {"questionText": "1. 12 - 5 = ?", "questionType": "fill_blank"},
+            {"questionText": "2. 3 + 4 = ?", "questionType": "fill_blank"},
+        ],
+    )
+    preview = client.post(
+        "/api/v1/admin/questions/ocr/preview",
+        data={"gradeTermCode": "g1_t1"},
+        files={"file": ("questions.png", b"image", "image/png")},
+    ).json()["data"]
+    split = client.post(
+        f"/api/v1/admin/questions/ocr/drafts/{preview['draftId']}/split",
+        json={"gradeTermCode": "g1_t1"},
+    )
+    assert split.status_code == 200, split.text
+    layouts = split.json()["data"]["questions"]
+    assert [item["ocrLayout"]["blocks"][0]["id"] for item in layouts] == [
+        "p1_b1",
+        "p1_b2",
+    ]
 
 
 def test_question_entry_extracts_options_and_deepseek_fills_answer(client, monkeypatch):
@@ -215,7 +289,7 @@ def test_question_entry_extracts_options_and_deepseek_fills_answer(client, monke
     assert candidate["analysis"]
 
 
-def test_question_can_bind_multiple_knowledge_points_and_publish(client):
+def test_question_uses_one_primary_knowledge_point_and_publishes_quality_status(client):
     kb, node_id = seed_catalog(client)
     create_point(client, "10000001", "数数")
     create_point(client, "10000002", "写数")
@@ -233,16 +307,35 @@ def test_question_can_bind_multiple_knowledge_points_and_publish(client):
             "gradeTermCode": "g1_t1",
             "difficulty": "easy",
             "answer": "8",
-            "knowledgeCanonicalIds": ["10000001", "10000002"],
+            "primaryKnowledgeId": "10000001",
         },
     )
-    assert question["knowledgeCanonicalIds"] == ["10000001", "10000002"]
+    assert question["primaryKnowledgeId"] == "10000001"
+    assert question["knowledgeCanonicalIds"] == ["10000001"]
+    assert question["mappingSource"] == "knowledge_first"
+    assert question["verificationStatus"] == "unverified"
     assert question["status"] == "pending"
+
+    validation = call(
+        client,
+        "POST",
+        f"/api/v1/admin/knowledge-bases/{kb['id']}/publish:validate",
+    )
+    assert validation["passed"] is True
+    assert validation["warnings"] == [
+        {
+            "entity": question["questionId"],
+            "reason": "题目尚未完成管理员自检",
+            "verificationStatus": "unverified",
+        }
+    ]
 
     listed = call(client, "GET", "/api/v1/admin/questions")
     assert listed["list"][0]["questionId"] == question["questionId"]
+    assert listed["list"][0]["primaryKnowledgeName"] == "数数"
 
     release = publish(client, kb["id"])
+    assert release["qualityWarnings"][0]["entity"] == question["questionId"]
     assert (
         call(client, "GET", f"/api/v1/admin/questions/{question['questionId']}")[
             "status"
@@ -263,6 +356,22 @@ def test_question_can_bind_multiple_knowledge_points_and_publish(client):
             "options": [],
             "answer": "8",
             "analysis": None,
-            "knowledgeCanonicalIds": ["10000001", "10000002"],
+            "primaryKnowledgeId": "10000001",
+            "mappingSource": "knowledge_first",
+            "verificationStatus": "unverified",
+            "verificationNote": None,
+            "knowledgeCanonicalIds": ["10000001"],
         }
     ]
+
+    checked = call(
+        client,
+        "PATCH",
+        f"/api/v1/admin/questions/{question['questionId']}",
+        {
+            "verificationStatus": "self_checked",
+            "verificationNote": "管理员已确认题干、答案和解析",
+            "rowVersion": question["rowVersion"],
+        },
+    )
+    assert checked["verificationStatus"] == "self_checked"

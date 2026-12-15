@@ -25,9 +25,7 @@ def upgrade() -> None:
         sa.Column("ocr_raw_text", sa.Text(), nullable=False),
         sa.Column("ocr_layout", sa.JSON(), nullable=False),
         sa.Column("ocr_provider", sa.String(128), nullable=False),
-        sa.Column(
-            "suggested_knowledge_canonical_ids", sa.JSON(), nullable=False
-        ),
+        sa.Column("suggested_knowledge_canonical_ids", sa.JSON(), nullable=False),
         sa.Column("status", sa.String(16), nullable=False, server_default="pending"),
         sa.Column("created_by", sa.String(128), nullable=False),
         sa.Column("created_at", sa.DateTime(), nullable=False),

@@ -18,6 +18,7 @@ from app.models import (
     KnowledgeRelation,
     QuestionKnowledge,
     QuestionObject,
+    QuestionRevision,
     RelationRevision,
     ReleaseKnowledge,
     ReleaseMapping,
@@ -189,6 +190,7 @@ def _has_pending_content(session: Session, kb: KnowledgeBase) -> bool:
                 or_(
                     and_(
                         RelationRevision.relation_type == "prerequisite",
+                        RelationRevision.from_knowledge_id.in_(knowledge_ids),
                         RelationRevision.to_knowledge_id.in_(knowledge_ids),
                     ),
                     and_(
@@ -213,27 +215,39 @@ def _has_pending_content(session: Session, kb: KnowledgeBase) -> bool:
         return True
 
     question_rows = list(session.scalars(select(QuestionKnowledge)))
-    knowledge_by_question: dict[int, set[int]] = {}
+    knowledge_by_question: dict[int, list[QuestionKnowledge]] = {}
     for row in question_rows:
-        knowledge_by_question.setdefault(row.question_id, set()).add(row.knowledge_id)
+        knowledge_by_question.setdefault(row.question_id, []).append(row)
+    primary_by_question: dict[int, int] = {}
+    for question_id, rows in knowledge_by_question.items():
+        revision = session.scalar(
+            select(QuestionRevision)
+            .join(
+                QuestionObject,
+                QuestionObject.latest_revision_id == QuestionRevision.id,
+            )
+            .where(QuestionObject.id == question_id)
+        )
+        primary_by_question[question_id] = (
+            getattr(revision, "primary_knowledge_id", None) or rows[0].knowledge_id
+        )
     question_ids = {
         question_id
-        for question_id, ids in knowledge_by_question.items()
-        if ids <= knowledge_ids
+        for question_id, primary_id in primary_by_question.items()
+        if primary_id in knowledge_ids
     }
-    current_questions = set(
-        session.execute(
-            select(
-                QuestionKnowledge.question_id,
-                QuestionObject.latest_revision_id,
-                QuestionKnowledge.knowledge_id,
-            )
-            .join(QuestionObject, QuestionObject.id == QuestionKnowledge.question_id)
-            .where(QuestionKnowledge.question_id.in_(question_ids))
-        ).all()
-        if question_ids
-        else set()
-    )
+    current_questions = {
+        (
+            question_id,
+            session.scalar(
+                select(QuestionObject.latest_revision_id).where(
+                    QuestionObject.id == question_id
+                )
+            ),
+            primary_by_question[question_id],
+        )
+        for question_id in question_ids
+    }
     formal_questions = set(
         session.execute(
             select(
@@ -249,6 +263,7 @@ def _has_pending_content(session: Session, kb: KnowledgeBase) -> bool:
             .where(
                 ReleaseQuestion.release_id == kb.current_release_id,
                 ReleaseQuestionKnowledge.knowledge_id.in_(knowledge_ids),
+                ReleaseQuestionKnowledge.role == "primary",
             )
         ).all()
     )
@@ -324,11 +339,12 @@ def _kb_response(session: Session, kb: KnowledgeBase) -> dict[str, Any]:
     question_count = (
         session.scalar(
             select(func.count(func.distinct(QuestionKnowledge.question_id))).where(
+                QuestionKnowledge.role == "primary",
                 QuestionKnowledge.knowledge_id.in_(
                     select(KnowledgeBaseMapping.knowledge_id).where(
                         KnowledgeBaseMapping.knowledge_base_id == kb.id
                     )
-                )
+                ),
             )
         )
         or 0
@@ -393,6 +409,15 @@ def create_knowledge_base(
 
 def get_knowledge_base(session: Session, kb_id: int) -> KnowledgeBase:
     kb = session.get(KnowledgeBase, kb_id)
+    if kb is None:
+        raise BusinessError("NOT_FOUND", "知识库不存在", 404)
+    return kb
+
+
+def _get_knowledge_base_for_update(session: Session, kb_id: int) -> KnowledgeBase:
+    kb = session.scalar(
+        select(KnowledgeBase).where(KnowledgeBase.id == kb_id).with_for_update()
+    )
     if kb is None:
         raise BusinessError("NOT_FOUND", "知识库不存在", 404)
     return kb
@@ -491,7 +516,7 @@ def list_open_knowledge_bases(
 def update_knowledge_base(
     session: Session, kb_id: int, data: KnowledgeBaseUpdate, actor: str, request_id: str
 ) -> dict[str, Any]:
-    kb = get_knowledge_base(session, kb_id)
+    kb = _get_knowledge_base_for_update(session, kb_id)
     _check_version(kb.row_version, data.row_version)
     before = _kb_response(session, kb)
     if data.name is not None:
@@ -518,7 +543,7 @@ def update_knowledge_base(
 def delete_knowledge_base(
     session: Session, kb_id: int, actor: str, request_id: str
 ) -> None:
-    kb = get_knowledge_base(session, kb_id)
+    kb = _get_knowledge_base_for_update(session, kb_id)
     if kb.current_release_id or kb.status != "pending":
         raise BusinessError("CONFLICT", "已发布或已下线知识库不能删除", 409)
     if session.scalar(
@@ -669,7 +694,7 @@ def list_mappings(
 def create_mapping(
     session: Session, kb_id: int, data: MappingCreate, actor: str, request_id: str
 ) -> dict[str, Any]:
-    kb = get_knowledge_base(session, kb_id)
+    kb = _get_knowledge_base_for_update(session, kb_id)
     _check_version(kb.row_version, data.row_version)
     node = session.get(CatalogNode, data.catalog_node_id)
     from app.modules.knowledge.service import get_knowledge
@@ -728,7 +753,7 @@ def delete_mapping(
     actor: str,
     request_id: str,
 ) -> None:
-    kb = get_knowledge_base(session, kb_id)
+    kb = _get_knowledge_base_for_update(session, kb_id)
     _check_version(kb.row_version, row_version)
     mapping = session.get(KnowledgeBaseMapping, mapping_id)
     if mapping is None or mapping.knowledge_base_id != kb_id:

@@ -263,7 +263,7 @@ def test_edit_creates_pending_revision_until_next_release(client):
     )
 
 
-def test_release_includes_external_prerequisite(client):
+def test_release_excludes_external_prerequisite_in_mvp(client):
     kb, node_id = seed_catalog(client)
     create_point(client, "10000001", "前置知识点")
     create_point(client, "10000002", "当前知识点")
@@ -281,14 +281,7 @@ def test_release_includes_external_prerequisite(client):
     path = f"/api/v1/open/knowledge-bases/{kb['id']}/content"
     data = client.get(path, headers=open_headers(client, path)).json()["data"]
     assert data["releaseVersion"] == release["releaseVersion"]
-    assert data["relations"] == [
-        {
-            "relationType": "prerequisite",
-            "fromCanonicalId": "10000001",
-            "toCanonicalId": "10000002",
-            "note": None,
-        }
-    ]
+    assert data["relations"] == []
 
 
 def test_relation_draft_can_be_reverted(client):
@@ -429,7 +422,7 @@ def test_v1_admin_identity_requires_the_login_session(client):
 
     login = client.post(
         "/api/v1/admin/login",
-        json={"username": "无问", "password": "Kiko123!@#"},
+        json={"username": "无问", "password": "test-only-password"},
     )
     assert login.status_code == 200
     assert client.get("/api/v1/admin/me").json()["data"]["roles"] == ["admin"]

@@ -14,6 +14,7 @@ from app.models import (
     KnowledgeRevision,
     QuestionObject,
     QuestionRecognitionDraft,
+    QuestionSourceAsset,
     QuestionSourceImage,
 )
 from app.modules.question.ocr import recognize_question_image
@@ -141,6 +142,7 @@ def _question_candidates(
     blocks = [item for item in layout.get("blocks", []) if isinstance(item, dict)]
     ranges = _block_ranges(raw_text, blocks)
     definitions = definitions or _heuristic_questions(raw_text)
+    heuristic_ranges = _heuristic_questions(raw_text)
     result = []
     for index, definition in enumerate(definitions, 1):
         question_text = _display_text(str(definition.get("questionText") or ""))
@@ -160,12 +162,23 @@ def _question_candidates(
             question_type = "single_choice" if options else "fill_blank"
         if question_type in {"single_choice", "multiple_choice"} and len(options) < 2:
             question_type = "fill_blank"
-        block_ids = {str(value) for value in definition.get("blockIds", [])}
+        block_ids = {str(value) for value in (definition.get("blockIds") or [])}
         if block_ids:
             selected = [block for block in blocks if str(block.get("id")) in block_ids]
         else:
-            start = int(definition.get("start", 0))
-            end = int(definition.get("end", len(raw_text)))
+            fallback = (
+                heuristic_ranges[index - 1] if index <= len(heuristic_ranges) else {}
+            )
+            raw_start = definition.get("start", fallback.get("start", 0))
+            raw_end = definition.get("end", fallback.get("end", len(raw_text)))
+            try:
+                start = max(0, min(int(raw_start), len(raw_text)))
+                end = max(start, min(int(raw_end), len(raw_text)))
+            except (TypeError, ValueError):
+                start, end = (
+                    fallback.get("start", 0),
+                    fallback.get("end", len(raw_text)),
+                )
             selected = [
                 block
                 for block in blocks
@@ -176,7 +189,9 @@ def _question_candidates(
         candidate_layout = dict(layout)
         candidate_layout["question_stem"] = question_text
         candidate_layout["plain_text"] = question_text
-        candidate_layout["blocks"] = selected or blocks
+        candidate_layout["blocks"] = (
+            selected if selected or len(definitions) > 1 else blocks
+        )
         knowledge_suggestions = _knowledge_suggestions(
             session, question_text, grade_term
         )
@@ -292,14 +307,28 @@ def split_question_draft(
 def create_question_from_ocr(
     session: Session, data: QuestionFromOcrCreate, actor: str, request_id: str
 ) -> dict[str, Any]:
-    draft = session.get(QuestionRecognitionDraft, data.ocr_draft_id)
+    draft = session.scalar(
+        select(QuestionRecognitionDraft)
+        .where(
+            QuestionRecognitionDraft.id == data.ocr_draft_id,
+            QuestionRecognitionDraft.created_by == actor,
+        )
+        .with_for_update()
+    )
     if draft is None or draft.created_by != actor:
         raise BusinessError("NOT_FOUND", "OCR 草稿不存在", 404)
     if draft.status != "pending":
         raise BusinessError("CONFLICT", "OCR 草稿已确认入库", 409)
     from app.modules.question.service import create_question
 
-    return create_question(session, data, actor, request_id, draft)
+    return create_question(
+        session,
+        data,
+        actor,
+        request_id,
+        draft,
+        mapping_source="ocr_suggested",
+    )
 
 
 def create_questions_from_ocr(
@@ -308,13 +337,21 @@ def create_questions_from_ocr(
     actor: str,
     request_id: str,
 ) -> list[dict[str, Any]]:
-    draft = session.get(QuestionRecognitionDraft, data.ocr_draft_id)
+    draft = session.scalar(
+        select(QuestionRecognitionDraft)
+        .where(
+            QuestionRecognitionDraft.id == data.ocr_draft_id,
+            QuestionRecognitionDraft.created_by == actor,
+        )
+        .with_for_update()
+    )
     if draft is None or draft.created_by != actor:
         raise BusinessError("NOT_FOUND", "OCR 草稿不存在", 404)
     if draft.status != "pending":
         raise BusinessError("CONFLICT", "OCR 草稿已确认入库", 409)
-    from app.modules.question.service import create_question
+    from app.modules.question.service import create_question, create_source_asset
 
+    source_asset = create_source_asset(session, draft, actor)
     result = []
     for item in data.questions:
         values = QuestionCreate.model_validate(item.model_dump(exclude={"ocr_layout"}))
@@ -326,15 +363,20 @@ def create_questions_from_ocr(
                 request_id,
                 draft,
                 source_layout=item.ocr_layout,
+                source_asset=source_asset,
                 commit=False,
+                mapping_source="ocr_suggested",
             )
         )
     draft.status = "consumed"
+    draft.image_bytes = b""
     session.commit()
     return result
 
 
-def get_question_image(session: Session, question_id: int) -> QuestionSourceImage:
+def get_question_image(
+    session: Session, question_id: int
+) -> QuestionSourceAsset | QuestionSourceImage:
     if session.get(QuestionObject, question_id) is None:
         raise BusinessError("NOT_FOUND", "题目不存在", 404)
     source = session.scalar(
@@ -344,6 +386,11 @@ def get_question_image(session: Session, question_id: int) -> QuestionSourceImag
     )
     if source is None:
         raise BusinessError("NOT_FOUND", "题目没有原始图片", 404)
+    if source.source_asset_id is not None:
+        asset = session.get(QuestionSourceAsset, source.source_asset_id)
+        if asset is None:
+            raise BusinessError("INTERNAL_ERROR", "题目原图资源不存在", 500)
+        return asset
     return source
 
 

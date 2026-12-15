@@ -180,6 +180,7 @@ class ReleaseQuestionKnowledge(Base):
     question_id: Mapped[int] = mapped_column(Integer, nullable=False)
     knowledge_id: Mapped[int] = mapped_column(Integer, nullable=False)
     canonical_id: Mapped[str] = mapped_column(String(8), nullable=False)
+    role: Mapped[str] = mapped_column(String(20), default="primary", nullable=False)
     __table_args__ = (
         UniqueConstraint("release_id", "question_id", "knowledge_id"),
         Index("ix_release_question_knowledge", "release_id", "knowledge_id"),

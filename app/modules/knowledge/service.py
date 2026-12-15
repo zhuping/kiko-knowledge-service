@@ -396,6 +396,17 @@ def get_knowledge(session: Session, canonical_id: str) -> KnowledgeObject:
     return knowledge
 
 
+def _get_knowledge_for_update(session: Session, canonical_id: str) -> KnowledgeObject:
+    knowledge = session.scalar(
+        select(KnowledgeObject)
+        .where(KnowledgeObject.canonical_id == canonical_id)
+        .with_for_update()
+    )
+    if knowledge is None:
+        raise BusinessError("NOT_FOUND", "知识点不存在", 404)
+    return knowledge
+
+
 def update_knowledge(
     session: Session,
     canonical_id: str,
@@ -403,7 +414,7 @@ def update_knowledge(
     actor: str,
     request_id: str,
 ) -> dict[str, Any]:
-    knowledge = get_knowledge(session, canonical_id)
+    knowledge = _get_knowledge_for_update(session, canonical_id)
     _check_version(knowledge.row_version, data.row_version)
     current = _latest_revision(session, knowledge)
     values = {
@@ -439,7 +450,7 @@ def update_knowledge(
 def revert_knowledge(
     session: Session, canonical_id: str, actor: str, request_id: str
 ) -> dict[str, Any]:
-    knowledge = get_knowledge(session, canonical_id)
+    knowledge = _get_knowledge_for_update(session, canonical_id)
     formal = _formal_revision(session, knowledge.id)
     if formal is None or formal.id == knowledge.latest_revision_id:
         raise BusinessError("CONFLICT", "当前没有可撤销的草稿修改", 409)
@@ -454,7 +465,7 @@ def revert_knowledge(
 def delete_knowledge(
     session: Session, canonical_id: str, row_version: int, actor: str, request_id: str
 ) -> None:
-    knowledge = get_knowledge(session, canonical_id)
+    knowledge = _get_knowledge_for_update(session, canonical_id)
     _check_version(knowledge.row_version, row_version)
     if session.scalar(
         select(ReleaseKnowledge.id).where(ReleaseKnowledge.knowledge_id == knowledge.id)
